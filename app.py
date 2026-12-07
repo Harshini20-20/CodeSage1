@@ -9,6 +9,7 @@ Provides a web interface to:
 
 from __future__ import annotations
 
+import html
 import io
 import os
 import shutil
@@ -21,9 +22,11 @@ import streamlit as st
 
 from config import settings
 from src.chunker import CodeChunker
+from src.diagnostics import analyze_files
 from src.embedder import Embedder
+from src.evaluation import METHODS, aggregate_results, comparison_chart_data, generate_dataset, load_dataset, run_benchmark, save_dataset
 from src.llm import LLM, LLMConnectionError, LLMError, LLMResponseError
-from src.parser import CodeParser, ParsedFile
+from src.parser import CodeParser, ParsedFile, ParserError
 from src.repository_graph import RepositoryGraph, build_repository_graph
 from src.graph_retrieval import build_graph_chunk_lookup
 from src.rag_pipeline import (
@@ -39,7 +42,7 @@ from src.vectordb import VectorStore
 
 logger = get_logger("app")
 
-SECTIONS = ["Upload Code", "Ask Code", "Documentation"]
+SECTIONS = ["Upload Code", "Ask Code", "Evaluation", "Documentation"]
 ALLOWED_TYPES = ["py", "zip"]
 
 
@@ -173,6 +176,185 @@ def format_source_label(source: RetrievalResult, index: int) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Diagnostics UI
+# --------------------------------------------------------------------------- #
+def count_python_files(file_paths: list[Path]) -> int:
+    """Count unique Python source files analyzed, excluding ZIP containers and other files."""
+    return len({
+        path.resolve()
+        for path in file_paths
+        if path.is_file() and path.suffix.lower() == ".py"
+    })
+
+
+def summarize_diagnostics(
+    diagnostics: list[dict[str, Any]], files_checked: int
+) -> dict[str, int]:
+    """Summarize the diagnostics using their severity and type metadata."""
+    errors = 0
+    warnings = 0
+    for item in diagnostics:
+        severity = str(item.get("severity", "")).lower()
+        issue_type = str(item.get("type", "")).lower()
+        if severity == "warning" or (not severity and "warning" in issue_type):
+            warnings += 1
+        else:
+            # The existing diagnostics are errors; unknown severities are
+            # counted as errors so every finding is included in the totals.
+            errors += 1
+    return {
+        "total": len(diagnostics),
+        "errors": errors,
+        "warnings": warnings,
+        "files_checked": max(0, int(files_checked)),
+    }
+
+
+def get_source_line(
+    source_path: str | Path | None,
+    line_number: Any,
+    content_cache: Optional[dict[str, Optional[str]]] = None,
+) -> Optional[str]:
+    """Read one source line through CodeParser without executing uploaded code."""
+    try:
+        number = int(line_number)
+        if isinstance(line_number, bool) or number < 1 or source_path is None:
+            return None
+        path = Path(source_path)
+        cache_key = str(path.resolve())
+        if content_cache is not None and cache_key in content_cache:
+            source = content_cache[cache_key]
+        else:
+            source = CodeParser().parse_file(path).content
+            if content_cache is not None:
+                content_cache[cache_key] = source
+        lines = source.splitlines()
+        return lines[number - 1] if number <= len(lines) else None
+    except (ParserError, OSError, ValueError, TypeError, UnicodeError, RecursionError):
+        if content_cache is not None and source_path is not None:
+            try:
+                content_cache[str(Path(source_path).resolve())] = None
+            except OSError:
+                pass
+        return None
+
+
+def render_diagnostics_section(
+    diagnostics: list[dict[str, Any]], files_checked: int = 0
+) -> None:
+    """Render responsive diagnostic cards and the safe-analysis note."""
+    summary = summarize_diagnostics(diagnostics, files_checked)
+    source_cache: dict[str, Optional[str]] = {}
+    cards: list[str] = []
+    for item in diagnostics:
+        error_type = html.escape(str(item.get("type", "Code Issue")))
+        file_name = html.escape(str(item.get("file", "unknown")))
+        line = html.escape(str(item.get("line", "—")))
+        message = html.escape(str(item.get("message", "")))
+        suggestion = html.escape(str(item.get("suggestion", "No suggestion available.")))
+        source_line = get_source_line(
+            item.get("source_path"), item.get("line"), source_cache
+        )
+        if source_line is None:
+            source_preview = '<div class="cs-source-unavailable">Source line unavailable.</div>'
+        else:
+            source_preview = (
+                '<div class="cs-source-code"><span class="cs-source-label">Source</span><pre>'
+                f'<span class="cs-source-line-number">{line}</span><code>{html.escape(source_line)}</code>'
+                '</pre></div>'
+            )
+        cards.append(
+            f'<article class="cs-diagnostic-card" role="group" aria-label="{error_type}">'
+            '<div class="cs-diagnostic-detail">'
+            f'<div class="cs-error-title"><span class="cs-error-icon" aria-hidden="true">✖</span><h3>{error_type}</h3></div>'
+            f'<div class="cs-file-line"><span>File:</span> <code>{file_name}</code><span class="cs-separator">|</span> '
+            f'<span>Line:</span> <code>{line}</code></div><p class="cs-error-message">{message}</p>{source_preview}</div>'
+            '<aside class="cs-fix-panel" aria-label="Suggested fix"><h4><span aria-hidden="true">💡</span> Suggested Fix:</h4>'
+            f'<div class="cs-fix-code"><code>{suggestion}</code></div></aside></article>'
+        )
+
+    body = "".join(cards) if cards else (
+        '<div class="cs-diagnostic-success" role="status"><span aria-hidden="true">✓</span>'
+        '<strong>No code issues found.</strong></div>'
+    )
+    summary_cards = (
+        ("Total Issues", summary["total"], "✦", "total"),
+        ("Errors", summary["errors"], "✖", "errors"),
+        ("Warnings", summary["warnings"], "⚠", "warnings"),
+        ("Files Checked", summary["files_checked"], "▤", "files"),
+    )
+    summary_html = "".join(
+        f'<div class="cs-summary-card cs-summary-{css_class}">'
+        f'<span class="cs-summary-icon" aria-hidden="true">{icon}</span>'
+        f'<div><span class="cs-summary-label">{label}</span>'
+        f'<strong class="cs-summary-value">{value}</strong></div></div>'
+        for label, value, icon, css_class in summary_cards
+    )
+    st.html(
+        f"""<style>
+        .cs-diagnostics {{ color: inherit; margin-top: 1rem; }}
+        .cs-diagnostics-heading {{ display:flex; align-items:flex-start; gap:1rem; margin:.15rem 0 1rem; }}
+        .cs-scan-icon {{ position:relative; display:block; width:34px; height:34px; flex:0 0 34px; color:#c4a5ff; }}
+        .cs-scan-icon::before {{ content:""; position:absolute; left:1px; top:1px; width:19px; height:19px;
+          border:3px solid currentColor; border-radius:50%; }}
+        .cs-scan-icon::after {{ content:""; position:absolute; left:20px; top:22px; width:12px; height:3px;
+          border-radius:2px; background:currentColor; transform:rotate(48deg); transform-origin:left center; }}
+        .cs-diagnostics-heading h2 {{ font-size:1.55rem; line-height:1.2; margin:0 0 .2rem; }}
+        .cs-diagnostics-heading p {{ color:inherit; opacity:.82; margin:0; font-size:1rem; }}
+        .cs-diagnostic-summary {{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.65rem; margin:0 0 .85rem; }}
+        .cs-summary-card {{ display:flex; align-items:center; gap:.7rem; min-width:0; padding:.58rem .75rem;
+          border:1px solid color-mix(in srgb,currentColor 23%,transparent); border-radius:9px;
+          background:color-mix(in srgb,currentColor 7%,var(--secondary-background-color,#171722)); }}
+        .cs-summary-icon {{ display:grid; place-items:center; width:1.7rem; height:1.7rem; border-radius:50%;
+          background:color-mix(in srgb,currentColor 15%,transparent); font-size:1rem; font-weight:750; flex:0 0 auto; }}
+        .cs-summary-card div {{ display:flex; flex-direction:column; min-width:0; line-height:1.2; }}
+        .cs-summary-label {{ font-size:.76rem; opacity:.8; overflow-wrap:anywhere; }}
+        .cs-summary-value {{ font-size:1.15rem; font-weight:700; }}
+        .cs-summary-total {{ color:#ba9bff; }} .cs-summary-errors {{ color:#ff6471; }}
+        .cs-summary-warnings {{ color:#ffc766; }} .cs-summary-files {{ color:#72b7ff; }}
+        .cs-diagnostic-list {{ display:grid; gap:.7rem; }}
+        .cs-diagnostic-card {{ display:grid; grid-template-columns:minmax(0,1.5fr) minmax(230px,1fr); gap:1rem; align-items:center;
+          min-width:0; padding:.8rem 1rem; border:1px solid #dc3545; border-left:6px solid #ff4054; border-radius:10px;
+          color:#f4f0fa; background:color-mix(in srgb,#dc3545 10%,var(--secondary-background-color,#171722)); }}
+        .cs-diagnostic-detail {{ min-width:0; }} .cs-error-title {{ display:flex; align-items:center; gap:.65rem; color:#ff5968; }}
+        .cs-error-title h3 {{ margin:0; font-size:1.08rem; line-height:1.3; overflow-wrap:anywhere; }}
+        .cs-error-icon {{ display:inline-grid; place-items:center; width:1.55rem; height:1.55rem; flex:0 0 auto; border-radius:50%;
+          background:#f04452; color:#17131a; font-size:.95rem; font-weight:800; }}
+        .cs-file-line {{ display:flex; flex-wrap:wrap; align-items:baseline; gap:.25rem .45rem; margin:.32rem 0; font-size:.91rem; overflow-wrap:anywhere; }}
+        .cs-file-line code {{ color:#f7f3ff; overflow-wrap:anywhere; }} .cs-separator {{ opacity:.55; padding:0 .15rem; }}
+        .cs-error-message {{ margin:.2rem 0 0; line-height:1.45; overflow-wrap:anywhere; }}
+        .cs-source-code {{ min-width:0; margin-top:.52rem; padding:.42rem .6rem; border:1px solid color-mix(in srgb,#8c7aa9 28%,transparent);
+          border-radius:7px; background:color-mix(in srgb,#24202d 74%,var(--secondary-background-color,#171722)); }}
+        .cs-source-label {{ display:block; margin-bottom:.23rem; color:#c4a5ff; font-size:.76rem; font-weight:650; }}
+        .cs-source-code pre {{ display:flex; gap:.65rem; min-width:0; margin:0; padding:.35rem .45rem; border-radius:5px;
+          background:color-mix(in srgb,#05050b 72%,var(--secondary-background-color,#171722)); white-space:pre-wrap; overflow-wrap:anywhere; }}
+        .cs-source-line-number {{ flex:0 0 auto; color:#9a90aa; user-select:none; }}
+        .cs-source-code code {{ color:#f7f5fc; white-space:pre-wrap; overflow-wrap:anywhere; font-size:.84rem; }}
+        .cs-source-unavailable {{ margin-top:.5rem; color:#b8aec8; font-size:.82rem; font-style:italic; }}
+        .cs-fix-panel {{ min-width:0; padding:.55rem .7rem; border:1px solid color-mix(in srgb,#aa91cf 30%,transparent); border-radius:9px;
+          background:color-mix(in srgb,#8b6bb0 12%,var(--secondary-background-color,#171722)); }}
+        .cs-fix-panel h4 {{ color:#8beb91; font-size:.93rem; margin:0 0 .4rem; font-weight:650; }}
+        .cs-fix-code {{ min-width:0; padding:.5rem .65rem; border-radius:7px; background:color-mix(in srgb,#05050b 72%,var(--secondary-background-color,#171722));
+          color:#f7f5fc; overflow-wrap:anywhere; }} .cs-fix-code code {{ white-space:pre-wrap; overflow-wrap:anywhere; font-size:.85rem; }}
+        .cs-diagnostic-success {{ display:flex; align-items:center; gap:.65rem; padding:.85rem 1rem; border:1px solid #219653; border-radius:9px;
+          color:#72e6a4; background:color-mix(in srgb,#219653 12%,var(--secondary-background-color,#171722)); }}
+        .cs-diagnostic-success span {{ display:grid; place-items:center; width:1.45rem; height:1.45rem; border-radius:50%; background:#3ecf8e; color:#092c1c; font-weight:800; }}
+        .cs-safety-note {{ display:flex; align-items:center; gap:.6rem; margin-top:.8rem; padding:.7rem .9rem; border:1px solid #3478c7; border-radius:9px;
+          color:#80bdff; background:color-mix(in srgb,#3478c7 12%,var(--secondary-background-color,#171722)); font-size:.92rem; }}
+        @media(max-width:700px) {{ .cs-diagnostic-summary {{ grid-template-columns:repeat(2,minmax(0,1fr)); }}
+          .cs-diagnostic-card {{ grid-template-columns:minmax(0,1fr); gap:.7rem; padding:.8rem; }}
+          .cs-diagnostics-heading {{ gap:.7rem; }} .cs-diagnostics-heading h2 {{ font-size:1.35rem; }} }}
+        </style><section class="cs-diagnostics" aria-labelledby="cs-diagnostics-title">
+          <header class="cs-diagnostics-heading"><span class="cs-scan-icon" aria-hidden="true"></span><div>
+            <h2 id="cs-diagnostics-title">Code Diagnostics</h2><p>We found some issues in your code. Check the details below:</p></div></header>
+          <div class="cs-diagnostic-summary" aria-label="Diagnostic summary">{summary_html}</div>
+          <div class="cs-diagnostic-list">{body}</div>
+          <div class="cs-safety-note" role="note"><span aria-hidden="true">ℹ</span><span>Note: Uploaded code is analyzed as text and not executed.</span></div>
+        </section>""",
+    )
+
+
+# --------------------------------------------------------------------------- #
 # Cached Backend Singletons
 # --------------------------------------------------------------------------- #
 @st.cache_resource
@@ -231,6 +413,11 @@ def render_upload() -> None:
         index_clicked = st.button("Index Codebase", type="primary")
 
     if index_clicked:
+        # A new indexing attempt starts a fresh diagnostic run, even if the
+        # upload is empty or invalid, so old findings never linger.
+        st.session_state["diagnostics"] = []
+        st.session_state["diagnostics_ready"] = False
+        st.session_state["diagnostics_files_checked"] = 0
         if not uploaded:
             st.warning("Please upload at least one Python file or ZIP archive before indexing.")
             return
@@ -246,6 +433,9 @@ def render_upload() -> None:
             update_progress("Saving uploaded files...", 0.05)
             upload_dir = settings.uploads_dir
             saved_paths = save_uploaded_files(uploaded, upload_dir)
+            st.session_state["diagnostics"] = analyze_files(saved_paths)
+            st.session_state["diagnostics_files_checked"] = count_python_files(saved_paths)
+            st.session_state["diagnostics_ready"] = st.session_state["diagnostics_files_checked"] > 0
 
             embedder = get_embedder()
             store = get_vector_store()
@@ -266,6 +456,9 @@ def render_upload() -> None:
             st.session_state["num_files"] = num_files
             st.session_state["num_chunks"] = num_chunks
             st.session_state["uploaded_file_names"] = [f.name for f in uploaded]
+            st.session_state["evaluation_file_paths"] = [str(p.resolve()) for p in saved_paths]
+            dataset_path = settings.base_dir / "evaluation" / "evaluation_dataset.json"
+            save_dataset(dataset_path, generate_dataset(saved_paths))
 
             status_text.empty()
             progress_bar.empty()
@@ -283,6 +476,13 @@ def render_upload() -> None:
         st.write(
             f"**Current Index:** {st.session_state.get('num_files', 0)} files, "
             f"{st.session_state.get('num_chunks', 0)} chunks ready."
+        )
+
+    if st.session_state.get("diagnostics_ready"):
+        st.markdown("---")
+        render_diagnostics_section(
+            st.session_state.get("diagnostics", []),
+            files_checked=st.session_state.get("diagnostics_files_checked", 0),
         )
 
 
@@ -396,6 +596,68 @@ def render_docs() -> None:
     )
 
 
+def render_evaluation() -> None:
+    """Review the source-derived dataset and benchmark local retrieval methods."""
+    st.subheader("RAG Evaluation & Benchmarking")
+    if not st.session_state.get("indexed"):
+        st.info("Upload and index Python files or a ZIP archive before running an evaluation.")
+        return
+    evaluation_dir = settings.base_dir / "evaluation"
+    dataset_path = evaluation_dir / "evaluation_dataset.json"
+    results_path = evaluation_dir / "results.csv"
+    generated = generate_dataset([Path(p) for p in st.session_state.get("evaluation_file_paths", [])])
+    if not dataset_path.exists():
+        save_dataset(dataset_path, generated)
+    records = load_dataset(dataset_path)
+    st.caption("Questions are generated from actual parsed symbols. Review and edit the JSON before running; expected chunks and reference answers are source-derived.")
+    raw = st.text_area("Review evaluation dataset (JSON)", value=__import__("json").dumps(records, indent=2), height=300, key="evaluation_dataset_editor")
+    try:
+        edited = __import__("json").loads(raw)
+        if not isinstance(edited, list):
+            raise ValueError("Dataset must be a JSON array.")
+        save_dataset(dataset_path, edited)
+        records = load_dataset(dataset_path)
+    except (ValueError, TypeError) as exc:
+        st.error(f"Dataset JSON is invalid: {exc}")
+        return
+    method_choices = st.multiselect("Retrieval methods", METHODS, default=list(METHODS), key="evaluation_methods")
+    configured_k = st.slider("Retrieval depth (K)", min_value=1, max_value=10, value=5, step=1)
+    diversity = st.slider("MMR diversity", min_value=0.0, max_value=1.0, value=0.35, step=0.05)
+    if st.button("Run evaluation", type="primary", disabled=not records or not method_choices):
+        with st.spinner("Running retrieval and local answer generation for each question..."):
+            try:
+                parsed = [CodeParser().parse_file(Path(p)) for p in st.session_state.get("evaluation_file_paths", [])]
+                chunks = CodeChunker().chunk_many(parsed)
+                rows = run_benchmark(records, method_choices, [1, 3, 5, configured_k], chunks, get_embedder(), get_vector_store(), get_llm(), results_path, diversity)
+                st.session_state["evaluation_rows"] = rows
+                st.success(f"Evaluated {len(records)} question(s) across {len(method_choices)} method(s).")
+            except Exception as exc:
+                logger.exception("Evaluation failed")
+                st.error(f"Evaluation failed: {exc}")
+    rows = st.session_state.get("evaluation_rows", [])
+    if rows:
+        st.markdown("### Results")
+        st.dataframe(rows, use_container_width=True)
+        summary = aggregate_results(rows)
+        st.markdown("### Method comparison")
+        st.dataframe(summary, use_container_width=True)
+        if summary:
+            metric_chart_data, timing_chart_data = comparison_chart_data(summary)
+            if metric_chart_data:
+                st.bar_chart(metric_chart_data, x="Method", y=["Precision@K", "Recall@K", "MRR"])
+            if timing_chart_data:
+                st.bar_chart(timing_chart_data, x="Method", y="Average total response time (s)")
+            else:
+                st.info("Response-time measurements are unavailable for these results.")
+            st.write("Response time summary (seconds)")
+            st.dataframe([{"Retrieval method": item["retrieval_method"],
+                           "Average": item.get("total_response_time_average"),
+                           "Median": item.get("total_response_time_median"),
+                           "P95": item.get("total_response_time_p95")} for item in summary], use_container_width=True)
+        st.caption("Answer correctness and faithfulness require manual review in the dataset. Lexical coverage is a transparent proxy, not proof of correctness or faithfulness. Generation times include local model warm-up when applicable.")
+        st.download_button("Download results CSV", data=results_path.read_bytes(), file_name="codesage_evaluation_results.csv", mime="text/csv")
+
+
 def main() -> None:
     """Application entry point."""
     st.set_page_config(page_title="CodeSage", page_icon="🧠", layout="wide")
@@ -423,6 +685,8 @@ def main() -> None:
         render_upload()
     elif section == "Ask Code":
         render_ask()
+    elif section == "Evaluation":
+        render_evaluation()
     elif section == "Documentation":
         render_docs()
 

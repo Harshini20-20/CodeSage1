@@ -1,0 +1,5 @@
+retrieval_method,precision_at_1,precision_at_3,precision_at_5,recall_at_1,recall_at_3,recall_at_5,precision_at_configured_k,recall_at_configured_k,reciprocal_rank,total_response_time_average,total_response_time_median,total_response_time_p95
+Existing retrieval,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,11.168047300016042,11.168047300016042,13.538689600070938
+AST-aware chunking,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,7.022178850020282,7.022178850020282,9.972733700065874
+MMR retrieval,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,9.823984699964058,9.823984699964058,11.236730200005695
+Hybrid retrieval,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,11.047855750075541,11.047855750075541,15.71142220008187

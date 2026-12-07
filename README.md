@@ -10,11 +10,18 @@ Understanding unfamiliar codebases is slow and error-prone. Generic LLMs lack th
 
 ## Objectives
 - Accept source code uploads
+- Report Python syntax errors and undefined names during indexing
 - Parse and chunk code for indexing
 - Generate embeddings and store them in a vector database
 - Retrieve code relevant to a user's question
 - Produce clear explanations with an open-source LLM through Ollama
 - Present results in a simple web interface
+
+## RAG Evaluation (Phase 5)
+
+Open **Evaluation** to review the included source-derived starter dataset or to generate one from uploaded Python files or a ZIP repository. Inspect or edit the questions, reference answers, chunk IDs, and manual scores before running. The benchmark writes per-question results to `evaluation/results.csv` and averages to `evaluation/summary.csv`.
+
+The evaluator compares the existing ChromaDB baseline with AST chunk retrieval, MMR, and semantic plus BM25 keyword ranking. CodeSage already uses AST-aware chunk boundaries in production, so the AST method reuses that representation; it does not claim a new chunking algorithm. MMR diversity can be adjusted in the UI. Answer correctness and faithfulness need manual scores; lexical claim coverage is reported separately as an automatic proxy and is not proof of correctness. Timing separates query embedding, retrieval, context formatting, and local LLM generation.
 
 ## Official Workflow
 Code Upload → Code Parsing & Chunking → Embedding Generation → Vector Database Storage → Query Input → Retrieval → LLM Explanation → Result Display
@@ -99,7 +106,9 @@ streamlit run app.py
 Make sure the local Ollama daemon is running (`ollama serve`) with the configured model pulled (e.g. `ollama pull llama3`) for actual AI explanation generation.
 
 ## Current Implementation Status
-**Foundation + AST Parser + Code Chunker + Embeddings + ChromaDB + Retrieval + Ollama LLM + RAG Pipeline + Streamlit UI (Phase 1A through 1I completed).**
+**Foundation + AST Parser + Code Chunker + Static Code Diagnostics + Embeddings + ChromaDB + Retrieval + Ollama LLM + RAG Pipeline + Streamlit UI (Phase 1A through 1I completed).**
 Done: AST parsing, deterministic chunking, sentence embeddings, vector database, similarity retrieval, local Ollama integration, RAG pipeline orchestration, and the interactive Streamlit web application (`app.py`) for uploading, indexing, and querying codebases.
 
 **Not implemented yet:** Phase 1J (final end-to-end polish, benchmarking, and packaging). Uploaded files are only saved as data and are never executed.
+
+Code Diagnostics run during indexing and report syntax errors and undefined names with file and line details. Analysis is static: uploaded code is never executed.
