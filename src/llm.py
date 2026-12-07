@@ -111,34 +111,30 @@ class LLM:
         # Determine Ollama host.
         if host is not None:
             self.host = str(host)
-
+        elif config is not None:
+            self.host = str(config.ollama_host)
         elif use_cloud:
             if not self.api_key:
                 raise LLMInputError(
                     "Ollama Cloud is enabled but OLLAMA_API_KEY "
                     "is missing."
                 )
-
             self.host = OLLAMA_CLOUD_HOST
-
         elif secret_host:
             self.host = secret_host
-
         else:
             self.host = str(cfg.ollama_host)
-
+        
         # Determine model.
-        configured_model = str(cfg.ollama_model)
-
-        secret_model = get_secret("CODESAGE_OLLAMA_MODEL")
-
-        if secret_model:
-            configured_model = secret_model
-
-        self.model = (
-            str(model) if model is not None else configured_model
-        )
-
+        if model is not None:
+            self.model = str(model)
+        elif config is not None:
+            self.model = str(config.ollama_model)
+        else:
+            self.model = (
+                get_secret("CODESAGE_OLLAMA_MODEL")
+                or str(cfg.ollama_model)
+            )
         # Initialize client lazily.
         self._client: Optional[Any] = client
 
