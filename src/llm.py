@@ -124,7 +124,6 @@ class LLM:
             self.host = secret_host
         else:
             self.host = str(cfg.ollama_host)
-        
         # Determine model.
         if model is not None:
             self.model = str(model)
