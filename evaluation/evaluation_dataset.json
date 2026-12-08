@@ -1,0 +1,14 @@
+[
+  {
+    "question": "What does the CodeParser do?",
+    "expected_file": "src/parser.py",
+    "expected_function": "parse_file",
+    "reference_answer": "The CodeParser parses Python source files and extracts their structure for code understanding."
+  },
+  {
+    "question": "How does CodeSage retrieve relevant code chunks?",
+    "expected_file": "src/retriever.py",
+    "expected_function": "retrieve",
+    "reference_answer": "CodeSage retrieves relevant code chunks using semantic similarity between the user's query and the code embeddings stored in ChromaDB."
+  }
+]

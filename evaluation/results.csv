@@ -1,0 +1,39 @@
+retrieval_method,question_id,precision_at_1,precision_at_3,precision_at_5,recall_at_1,recall_at_3,recall_at_5,reciprocal_rank,configured_k,precision_at_configured_k,recall_at_configured_k,answer_correctness,faithfulness,faithfulness_lexical_coverage,embedding_time,retrieval_time,context_preparation_time,llm_generation_time,total_response_time,reference_answer,generated_answer,evaluation_notes
+Existing retrieval,What does the CodeParser do?,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5,0.0,0.0,,,0.05705882352941176,0.036126599996350706,0.004855200066231191,6.729993037879467e-05,13.497640500077978,13.538689600070938,The CodeParser parses Python source files and extracts their structure for code understanding.,"Unfortunately, the provided code context does not contain any information about a ""CodeParser"" class or function. The code only defines a simple function `calculate_total` and calls it, but there is no mention of a ""CodeParser"" in the context.
+
+The code context is limited to the `test.py` file, which only contains the `calculate_total` function and its call. There is no indication of what a ""CodeParser"" might do or what class or function it might be related to.
+
+Therefore, I must state that the evidence is insufficient to answer the question about the ""CodeParser"" and that no confirmed relationship between the ""CodeParser"" and the provided code context was found.",
+AST-aware chunking,What does the CodeParser do?,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5,0.0,0.0,,,0.07017543859649122,0.017416699905879796,0.007564400089904666,4.7299894504249096e-05,4.046595600084402,4.07162399997469,The CodeParser parses Python source files and extracts their structure for code understanding.,"Unfortunately, the provided code context does not mention the CodeParser. The code only shows a file named test.py with a function named calculate_total, but there is no reference to a CodeParser.
+
+The code context is insufficient to answer the question about the CodeParser.",
+MMR retrieval,What does the CodeParser do?,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5,0.0,0.0,,,0.016666666666666666,0.02236619999166578,0.007246399996802211,5.279993638396263e-05,8.381573799997568,8.41123919992242,The CodeParser parses Python source files and extracts their structure for code understanding.,"Unfortunately, the provided code context does not contain any information about a ""CodeParser"" class or function. The code only defines a simple function `calculate_total` and prints its result.
+
+The code context does not mention any class, function, or module named ""CodeParser"". Therefore, it is not possible to provide an answer about what the CodeParser does, as it is not present in the provided code context.
+
+If you have more code or context about the CodeParser, I would be happy to try and help you understand its purpose.",
+Hybrid retrieval,What does the CodeParser do?,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5,0.0,0.0,,,0.06349206349206349,0.015857400023378432,0.004328800016082823,4.539999645203352e-05,6.3640577000333,6.384289300069213,The CodeParser parses Python source files and extracts their structure for code understanding.,"Unfortunately, the provided code context does not mention the ""CodeParser"" explicitly. The code snippet shows a Python file named ""test.py"" with a function named `calculate_total`, but there is no reference to a ""CodeParser"" in the code.
+
+The code context does not provide enough information to determine what the ""CodeParser"" does, as it is not mentioned in the code or the repository relationship context.",
+Existing retrieval,How does CodeSage retrieve relevant code chunks?,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5,0.0,0.0,,,0.0775,0.017468899954110384,0.004012000048533082,4.6600005589425564e-05,8.775877499952912,8.797404999961145,CodeSage retrieves relevant code chunks using semantic similarity between the user's query and the code embeddings stored in ChromaDB.,"CodeSage retrieves relevant code chunks by analyzing the provided code context. In this case, the code context is a single file named `test.py` with 8 lines.
+
+The code defines a function `calculate_total` that takes two arguments, `price` and `tax`, and returns their sum. The function is then called with arguments `100` and `10`, and the result is printed.
+
+CodeSage does not provide information on how it retrieves code chunks, as this information is not present in the provided code context.",
+AST-aware chunking,How does CodeSage retrieve relevant code chunks?,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5,0.0,0.0,,,0.09010989010989011,0.018862800090573728,0.0032866999972611666,4.710000939667225e-05,9.950537099968642,9.972733700065874,CodeSage retrieves relevant code chunks using semantic similarity between the user's query and the code embeddings stored in ChromaDB.,"Based on the provided code context, CodeSage retrieves relevant code chunks by analyzing the source code statically as text. The code context does not provide information on how CodeSage retrieves code chunks, but it does show an example of a function `calculate_total` and its usage in the `test.py` file.
+
+The code context does not provide any information on the mechanisms or algorithms used by CodeSage to retrieve code chunks. It only shows the source code of the `test.py` file and the function `calculate_total`.
+
+Therefore, the answer is that the code context does not provide information on how CodeSage retrieves relevant code chunks.",
+MMR retrieval,How does CodeSage retrieve relevant code chunks?,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5,0.0,0.0,,,0.045454545454545456,0.019417400006204844,0.006573299993760884,5.239993333816528e-05,11.210687100072391,11.236730200005695,CodeSage retrieves relevant code chunks using semantic similarity between the user's query and the code embeddings stored in ChromaDB.,"Based on the provided code context, CodeSage retrieves relevant code chunks by analyzing the codebase statically as text. This means that CodeSage examines the code without executing it, and its analysis is limited to the code itself.
+
+In this specific case, CodeSage has access to the `test.py` file, which contains the `calculate_total` function and the `print` statement that calls it. However, there is no explicit information in the code context about how CodeSage retrieves code chunks or what specific techniques it uses to analyze the codebase.
+
+Therefore, I must state that the limitation of the provided context is that it does not provide sufficient information about CodeSage's retrieval mechanisms or analysis techniques.",
+Hybrid retrieval,How does CodeSage retrieve relevant code chunks?,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5,0.0,0.0,,,0.08636173767752714,0.017973800073377788,0.0036564000183716416,4.329998046159744e-05,15.689748700009659,15.71142220008187,CodeSage retrieves relevant code chunks using semantic similarity between the user's query and the code embeddings stored in ChromaDB.,"CodeSage retrieves relevant code chunks by analyzing the provided code context. In this case, the code context is a single file, `test.py`, which contains a function `calculate_total` and a print statement.
+
+To answer the question, CodeSage would analyze the code structure, syntax, and semantics of the provided code context. In this case, CodeSage can see that the `calculate_total` function takes two arguments, `price` and `tax`, and returns their sum. The print statement calls this function with arguments `100` and `10`.
+
+CodeSage can infer that the `calculate_total` function is a relevant code chunk because it is a self-contained piece of code that performs a specific calculation. The print statement is also a relevant code chunk because it calls the `calculate_total` function and displays its result.
+
+However, without additional context or information about how CodeSage retrieves relevant code chunks, it is difficult to provide a more detailed explanation of the process.",

@@ -22,12 +22,16 @@ from app import (
     SECTIONS,
     extract_safe_zip,
     format_source_label,
+    count_python_files,
+    get_source_line,
     index_codebase_files,
     main,
     render_ask,
     render_docs,
+    render_diagnostics_section,
     render_upload,
     save_uploaded_files,
+    summarize_diagnostics,
 )
 from src.chunker import CodeChunk
 from src.retriever import RetrievalResult
@@ -143,6 +147,7 @@ def test_save_uploaded_files_py_and_zip(tmp_path: Path) -> None:
     file_names = {p.name for p in saved}
     assert "hello.py" in file_names
     assert "archive_code.py" in file_names
+    assert count_python_files(saved) == 2
 
 
 # --------------------------------------------------------------------------- #
@@ -207,6 +212,109 @@ def test_format_source_label() -> None:
     assert "Source 1: src/auth.py" in label
     assert "function: auth" in label
     assert "Lines 10-12" in label
+
+
+def test_diagnostic_summary_counts_severity_and_files() -> None:
+    summary = summarize_diagnostics([
+        {"type": "Syntax Error", "severity": "error"},
+        {"type": "Name Error", "severity": "error"},
+        {"type": "Style Warning", "severity": "warning"},
+    ], files_checked=4)
+    assert summary == {"total": 3, "errors": 2, "warnings": 1, "files_checked": 4}
+
+
+def test_diagnostic_summary_empty_state_keeps_file_count() -> None:
+    assert summarize_diagnostics([], files_checked=3) == {
+        "total": 0, "errors": 0, "warnings": 0, "files_checked": 3,
+    }
+
+
+def test_count_python_files_excludes_non_python_and_duplicate_paths(tmp_path: Path) -> None:
+    first = tmp_path / "one.py"
+    second = tmp_path / "two.py"
+    notes = tmp_path / "notes.txt"
+    first.write_text("x = 1\n", encoding="utf-8")
+    second.write_text("x = 2\n", encoding="utf-8")
+    notes.write_text("not Python", encoding="utf-8")
+    archive = tmp_path / "bundle.zip"
+    archive.write_bytes(b"zip container is not a Python source file")
+    assert count_python_files([first, second, first, notes, archive]) == 2
+
+
+def test_get_source_line_supports_multiple_lines_and_invalid_numbers(tmp_path: Path) -> None:
+    source = tmp_path / "preview.py"
+    source.write_text("first = 1\nsecond = missing\nthird = 3\n", encoding="utf-8")
+    cache: dict[str, str | None] = {}
+    assert get_source_line(source, 2, cache) == "second = missing"
+    assert get_source_line(source, 3, cache) == "third = 3"
+    assert get_source_line(source, 0, cache) is None
+    assert get_source_line(source, 20, cache) is None
+    assert get_source_line(source, "bad", cache) is None
+
+
+def test_get_source_line_handles_missing_and_empty_files(tmp_path: Path) -> None:
+    empty = tmp_path / "empty.py"
+    empty.write_text("", encoding="utf-8")
+    assert get_source_line(tmp_path / "missing.py", 1) is None
+    assert get_source_line(empty, 1) is None
+
+
+def test_diagnostics_ui_renders_summary_and_source_safely(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rendered: list[str] = []
+    monkeypatch.setattr("app.st.html", lambda value, **kwargs: rendered.append(value))
+    source = tmp_path / "source.py"
+    source.write_text("one = 1\ntwo = 2\nthree = 3\nfour = 4\nprint('<script>')\n", encoding="utf-8")
+
+    render_diagnostics_section([
+        {"type": "Syntax Error", "file": "<script>.py", "line": 5,
+         "message": "Missing ')'", "suggestion": "Add the closing parenthesis.", "source_path": str(source)},
+        {"type": "Name Error", "file": "<script>.py", "line": 2,
+         "message": "Variable 'data' is not defined.", "suggestion": "Define 'data' first.", "source_path": str(source)},
+    ], files_checked=2)
+
+    markup = rendered[0]
+    assert markup.count('<article class="cs-diagnostic-card"') == 2
+    assert "Syntax Error" in markup and "Name Error" in markup
+    assert "Add the closing parenthesis." in markup
+    assert "&lt;script&gt;.py" in markup
+    assert "print(&#x27;&lt;script&gt;&#x27;)" in markup
+    assert '<span class="cs-source-line-number">5</span>' in markup
+    assert '<span class="cs-source-line-number">2</span>' in markup
+    assert "Total Issues" in markup and "Errors" in markup and "Warnings" in markup
+    assert "Files Checked" in markup and "2" in markup
+    assert "@media(max-width:700px)" in markup
+    assert "Note: Uploaded code is analyzed as text and not executed." in markup
+
+
+def test_diagnostics_ui_empty_state_has_no_error_cards(monkeypatch: pytest.MonkeyPatch) -> None:
+    rendered: list[str] = []
+    monkeypatch.setattr("app.st.html", lambda value, **kwargs: rendered.append(value))
+
+    render_diagnostics_section([], files_checked=3)
+
+    markup = rendered[0]
+    assert "No code issues found." in markup
+    assert '<article class="cs-diagnostic-card"' not in markup
+    assert "Total Issues" in markup and "Errors" in markup and "Warnings" in markup
+    assert "Files Checked" in markup and '<strong class="cs-summary-value">3</strong>' in markup
+    assert "Note: Uploaded code is analyzed as text and not executed." in markup
+
+
+def test_diagnostics_ui_handles_unavailable_source_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rendered: list[str] = []
+    monkeypatch.setattr("app.st.html", lambda value, **kwargs: rendered.append(value))
+
+    render_diagnostics_section([
+        {"type": "Name Error", "file": "gone.py", "line": 2,
+         "message": "Undefined name", "suggestion": "Define the name.",
+         "source_path": str(tmp_path / "missing.py")},
+    ], files_checked=1)
+
+    assert "Source line unavailable." in rendered[0]
 
 
 # --------------------------------------------------------------------------- #
